@@ -1,0 +1,68 @@
+import { app, BrowserWindow, session } from 'electron'
+import { getMainStore } from '../lib/store'
+import { handleEvent } from 'share/main/lib/util'
+import * as window from 'share/main/lib/window'
+import * as screencast from './screencast'
+import log from 'share/common/log'
+import once from 'licia/once'
+
+const logger = log('mainWin')
+
+const store = getMainStore()
+
+let win: BrowserWindow | null = null
+
+export function showWin() {
+  logger.info('show')
+
+  if (win) {
+    win.focus()
+    return
+  }
+
+  init()
+  initIpc()
+
+  win = window.create({
+    name: 'main',
+    minWidth: 960,
+    minHeight: 640,
+    width: 960,
+    height: 640,
+    menu: true,
+  })
+
+  win.on('close', (e) => {
+    const screencastWin = window.getWin('screencast')
+    if (screencastWin && screencastWin.isVisible()) {
+      e.preventDefault()
+      win?.hide()
+    } else {
+      app.quit()
+    }
+  })
+
+  window.loadPage(win)
+}
+
+const init = once(() => {
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    {
+      urls: ['ws://*/*'],
+    },
+    (details, callback) => {
+      delete details.requestHeaders['Origin']
+      callback({ requestHeaders: details.requestHeaders })
+    }
+  )
+})
+
+const initIpc = once(() => {
+  handleEvent('setMainStore', (name, val) => store.set(name, val))
+  handleEvent('getMainStore', (name) => store.get(name))
+  store.on('change', (name, val) => {
+    window.sendAll('changeMainStore', name, val)
+  })
+  handleEvent('showScreencast', () => screencast.showWin())
+  handleEvent('closeScreencast', () => screencast.closeWin())
+})

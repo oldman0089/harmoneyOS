@@ -1,0 +1,46 @@
+diff --git a/node_modules/hdckit/dist/hdc/ExecCommand.js b/node_modules/hdckit/dist/hdc/ExecCommand.js
+index 3a2f4ba..41f4b10 100644
+--- a/node_modules/hdckit/dist/hdc/ExecCommand.js
++++ b/node_modules/hdckit/dist/hdc/ExecCommand.js
+@@ -1,14 +1,39 @@
+ "use strict";
+ Object.defineProperty(exports, "__esModule", { value: true });
+ const execa = require("execa");
++const iconv = require("iconv-lite");
+ class ExecCommand {
+     constructor(connectKey, bin = 'hdc') {
+         this.bin = bin;
+         this.connectKey = connectKey;
+     }
+-    run(args, options = {}) {
++    async run(args, options = {}) {
+         args.unshift('-t', this.connectKey);
+-        return execa(this.bin, args, options);
++        const result = await execa(this.bin, args, {
++            ...options,
++            encoding: 'buffer',
++            windowsHide: true,
++        });
++        // On Windows, hdc.exe outputs Chinese text in GBK encoding.
++        // Try to decode as UTF-8 first, fall back to GBK if it fails.
++        const stdout = tryDecode(result.stdout);
++        const stderr = tryDecode(result.stderr);
++        return {
++            ...result,
++            stdout,
++            stderr,
++        };
+     }
+ }
++function tryDecode(buf) {
++    if (!buf || buf.length === 0)
++        return '';
++    try {
++        const utf8 = iconv.decode(buf, 'utf8');
++        if (!utf8.includes('\uFFFD')) {
++            return utf8;
++        }
++    } catch { }
++    return iconv.decode(buf, 'gbk');
++}
+ exports.default = ExecCommand;

@@ -13,6 +13,7 @@ export default class ScreencastClient {
   private offCaptureScreen: types.AnyFn = noop
   private readiness = new Readiness()
   private isTouching = false
+  private actualScale = 1
   constructor(connectKey: string) {
     this.connectKey = connectKey
     this.ready = this.readiness.ready('captureScreen')
@@ -57,6 +58,12 @@ export default class ScreencastClient {
     }
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     ctx.drawImage(img, 0, 0)
+    // Detect actual image scale: if image is smaller than 1200px wide, assume half res
+    if (width < 1200) {
+      this.actualScale = 0.5
+    } else {
+      this.actualScale = 1
+    }
   }
   private getPointer(e: PointerEvent) {
     const { canvas } = this
@@ -92,8 +99,9 @@ export default class ScreencastClient {
       1
     )
 
-    const pointerX = Math.round((percentageX * screenWidth) / store.scale)
-    const pointerY = Math.round((percentageY * screenHeight) / store.scale)
+    // Use actual image scale for coordinate mapping (not store.scale, which is user-facing)
+    const pointerX = Math.round((percentageX * screenWidth) / this.actualScale)
+    const pointerY = Math.round((percentageY * screenHeight) / this.actualScale)
 
     return { pointerX, pointerY }
   }
@@ -110,9 +118,23 @@ export default class ScreencastClient {
       }
     })
 
+    // Wheel scroll → vertical swipe gesture
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault()
+      const { pointerX, pointerY } = this.getPointer(e)
+      const swipeDistance = 20 // pixels to swipe
+      const startY = pointerY + (e.deltaY > 0 ? swipeDistance : -swipeDistance)
+      const endY = pointerY + (e.deltaY > 0 ? -swipeDistance : swipeDistance)
+      console.log('[ScreencastClient] wheel deltaY=' + e.deltaY + ' swipe (' + pointerX + ',' + startY + ') -> (' + pointerX + ',' + endY + ')')
+      main.touchDown(this.connectKey, pointerX, startY)
+      main.touchMove(this.connectKey, pointerX, (startY + endY) / 2)
+      main.touchUp(this.connectKey, pointerX, endY)
+    }, { passive: false })
+
     canvas.addEventListener('pointerdown', (e) => {
       canvas.focus()
       const { pointerX, pointerY } = this.getPointer(e)
+      console.log('[ScreencastClient] pointerDown client=(' + e.clientX + ',' + e.clientY + ') screen=(' + pointerX + ',' + pointerY + ') canvasSize=(' + canvas.width + 'x' + canvas.height + ') scale=' + store.scale)
       main.touchDown(this.connectKey, pointerX, pointerY)
       this.isTouching = true
     })
@@ -125,6 +147,7 @@ export default class ScreencastClient {
     })
     const onTouchEnd = (e: PointerEvent) => {
       const { pointerX, pointerY } = this.getPointer(e)
+      console.log('[ScreencastClient] pointerUp screen=(' + pointerX + ',' + pointerY + ')')
       main.touchUp(this.connectKey, pointerX, pointerY)
       this.isTouching = false
     }
